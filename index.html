@@ -1,0 +1,564 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+  <title>Mobile Code Packager</title>
+  <style>
+    :root{
+      color-scheme:dark;
+      --bg:#0d1117;--panel:#161b22;--line:#30363d;--text:#c9d1d9;
+      --muted:#8b949e;--green:#238636;--blue:#1f6feb;--red:#da3633;--amber:#d29922;
+    }
+    *{box-sizing:border-box}
+    body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+    main{max-width:760px;margin:auto;padding:18px}
+    h1{font-size:22px;margin:0 0 4px}
+    .sub{color:var(--muted);font-size:13px;margin-bottom:18px}
+    .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px;margin:12px 0}
+    .drop{border:2px dashed var(--line);padding:25px 12px;text-align:center;border-radius:10px;cursor:pointer}
+    .drop strong{display:block;margin-bottom:5px}
+    input[type=file]{display:none}
+    textarea{width:100%;min-height:170px;background:#0d1117;color:var(--text);border:1px solid var(--line);border-radius:8px;padding:10px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px}
+    button{width:100%;padding:13px;border:0;border-radius:8px;font-weight:700;font-size:15px;margin-top:9px;background:var(--green);color:white;cursor:pointer}
+    button.secondary{background:#21262d;border:1px solid var(--line);color:var(--text)}
+    button.blue{background:var(--blue)}
+    button:disabled{opacity:.45;cursor:not-allowed}
+    .status{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;white-space:pre-wrap;background:#0d1117;border:1px solid var(--line);border-radius:8px;padding:10px;min-height:44px}
+    .file{display:grid;grid-template-columns:1fr auto;gap:8px;align-items:center;padding:9px 0;border-bottom:1px solid var(--line)}
+    .file:last-child{border-bottom:0}
+    .path{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;overflow-wrap:anywhere}
+    .meta{font-size:11px;color:var(--muted)}
+    .badge{font-size:10px;border-radius:20px;padding:3px 7px;background:#21262d;border:1px solid var(--line)}
+    .warn{color:#e3b341}.good{color:#3fb950}.bad{color:#f85149}
+    .tiny{font-size:11px;color:var(--muted);line-height:1.4}
+    details summary{cursor:pointer;font-weight:700}
+    code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+  </style>
+</head>
+<body>
+<main>
+  <h1>📦 Mobile Code Packager</h1>
+  <div class="sub">PDF / text / Markdown → detect titled code files → rebuild folders → ZIP</div>
+
+  <div class="card">
+    <div class="drop" id="dropZone">
+      <strong>Tap to choose source files</strong>
+      <span class="tiny">PDF, TXT, MD, HTML, JSON, JS, CSS, XML, YAML and similar text files</span>
+      <input id="sourcePicker" type="file" multiple accept=".pdf,.txt,.md,.markdown,.html,.htm,.json,.js,.jsx,.ts,.tsx,.css,.xml,.yml,.yaml,.gradle,.kts,.java,.kt,.swift,.plist,.properties,.pro,.c,.cpp,.h,.hpp,.py,.sh" />
+    </div>
+    <div id="picked" class="tiny" style="margin-top:10px">No source files selected.</div>
+  </div>
+
+  <div class="card">
+    <details>
+      <summary>Optional: paste code package text</summary>
+      <div style="height:8px"></div>
+      <textarea id="pasteBox" placeholder="Example:
+
+FILE: app/src/main/AndroidManifest.xml
+```xml
+<manifest ...>
+...
+</manifest>
+```
+
+FILE: app/src/main/java/com/example/MainActivity.kt
+```kotlin
+...
+```"></textarea>
+    </details>
+  </div>
+
+  <div class="card">
+    <label class="tiny" for="expectedCount"><b>Expected file count (optional)</b></label>
+    <input id="expectedCount" type="number" min="1" max="999" inputmode="numeric"
+      placeholder="Example: 8"
+      style="width:100%;margin-top:6px;background:#0d1117;color:var(--text);border:1px solid var(--line);border-radius:8px;padding:11px;font-size:14px;">
+    <button class="blue" id="analyzeBtn">🔎 Analyze & Detect Files</button>
+    <button class="secondary" id="clearBtn">Clear Session</button>
+  </div>
+
+  <div class="card">
+    <strong>Preflight Inspector</strong>
+    <div id="preflight" class="status" style="margin-top:10px">Waiting for analysis.</div>
+  </div>
+
+  <div class="card">
+    <strong>Detected project files</strong>
+    <div class="tiny" style="margin:5px 0 10px">Paths are taken from headings such as <code>FILE:</code>, <code>PATH:</code>, or a heading containing a filename/path.</div>
+    <div id="detected"><span class="tiny">Nothing analyzed yet.</span></div>
+  </div>
+
+  <div class="card">
+    <button id="zipBtn" disabled>⬇️ Build Project ZIP</button>
+    <div id="status" class="status" style="margin-top:10px">Ready.</div>
+  </div>
+
+  <div class="card tiny">
+    <b>Best input format:</b><br>
+    <code>FILE: app/src/main/AndroidManifest.xml</code><br>
+    followed by a fenced code block. The packager keeps the full path and creates the folders automatically.
+  </div>
+</main>
+
+<script>
+(() => {
+  const picker = document.getElementById('sourcePicker');
+  const dropZone = document.getElementById('dropZone');
+  const picked = document.getElementById('picked');
+  const analyzeBtn = document.getElementById('analyzeBtn');
+  const clearBtn = document.getElementById('clearBtn');
+  const zipBtn = document.getElementById('zipBtn');
+  const detected = document.getElementById('detected');
+  const statusBox = document.getElementById('status');
+  const pasteBox = document.getElementById('pasteBox');
+  const expectedCount = document.getElementById('expectedCount');
+  const preflight = document.getElementById('preflight');
+
+  let selectedFiles = [];
+  let extractedFiles = [];
+  let lastPreflight = null;
+
+  dropZone.addEventListener('click', () => picker.click());
+  picker.addEventListener('change', () => {
+    selectedFiles = Array.from(picker.files || []);
+    renderPicked();
+  });
+
+  ['dragenter','dragover'].forEach(ev => dropZone.addEventListener(ev, e => {
+    e.preventDefault(); dropZone.style.borderColor = '#1f6feb';
+  }));
+  ['dragleave','drop'].forEach(ev => dropZone.addEventListener(ev, e => {
+    e.preventDefault(); dropZone.style.borderColor = '';
+  }));
+  dropZone.addEventListener('drop', e => {
+    selectedFiles = Array.from(e.dataTransfer.files || []);
+    renderPicked();
+  });
+
+  function renderPicked(){
+    if(!selectedFiles.length){ picked.textContent='No source files selected.'; return; }
+    picked.innerHTML = selectedFiles.map(f => `• ${escapeHtml(f.name)} (${formatBytes(f.size)})`).join('<br>');
+  }
+
+  function setStatus(msg, cls=''){
+    statusBox.className = 'status ' + cls;
+    statusBox.textContent = msg;
+  }
+
+  function escapeHtml(s){
+    return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  }
+
+  function formatBytes(n){
+    if(n < 1024) return n+' B';
+    if(n < 1024*1024) return (n/1024).toFixed(1)+' KB';
+    return (n/1024/1024).toFixed(1)+' MB';
+  }
+
+  function cleanPath(raw){
+    let p = String(raw || '').trim()
+      .replace(/^["'`]+|["'`]+$/g,'')
+      .replace(/^file\s*:\s*/i,'')
+      .replace(/^path\s*:\s*/i,'')
+      .replace(/\\/g,'/')
+      .replace(/^\.?\//,'')
+      .replace(/[?#].*$/,'')
+      .trim();
+
+    p = p.replace(/^[\-–—:]+\s*/,'').replace(/\s+[\-–—:]+$/,'');
+    p = p.replace(/^\*\*|\*\*$/g,'').replace(/^#+\s*/,'').trim();
+
+    const parts = p.split('/').filter(Boolean);
+    if(!parts.length || parts.some(x => x === '..' || x === '.')) return null;
+    if(/^[A-Za-z]:/.test(p) || p.startsWith('/')) return null;
+
+    const last = parts[parts.length-1];
+    if(!/\.[A-Za-z0-9][A-Za-z0-9._-]{0,12}$/.test(last)) return null;
+    if(/[<>:"|?*\x00-\x1F]/.test(p)) return null;
+    return parts.join('/');
+  }
+
+  function languageExt(lang){
+    const m = {
+      html:'html',css:'css',javascript:'js',js:'js',jsx:'jsx',typescript:'ts',ts:'ts',tsx:'tsx',
+      json:'json',xml:'xml',yaml:'yml',yml:'yml',kotlin:'kt',kt:'kt',java:'java',swift:'swift',
+      gradle:'gradle',groovy:'gradle',properties:'properties',plist:'plist',python:'py',py:'py',
+      bash:'sh',shell:'sh',sh:'sh',c:'c',cpp:'cpp','c++':'cpp',objectivec:'m','objective-c':'m'
+    };
+    return m[String(lang||'').toLowerCase()] || 'txt';
+  }
+
+  function findPathNear(textBefore, lang, index){
+    const lines = textBefore.split(/\r?\n/).slice(-8).reverse();
+
+    for(const raw of lines){
+      const line = raw.trim();
+      if(!line) continue;
+
+      let m = line.match(/^(?:FILE|PATH|FILENAME|SAVE AS|CREATE FILE)\s*[:=-]\s*(.+)$/i);
+      if(m){
+        const p = cleanPath(m[1]);
+        if(p) return p;
+      }
+
+      m = line.match(/^#{1,6}\s+(.+)$/);
+      if(m){
+        const p = cleanPath(m[1]);
+        if(p) return p;
+      }
+
+      m = line.match(/^(?:[-*]\s*)?`([^`]+\.[A-Za-z0-9._-]+)`\s*$/);
+      if(m){
+        const p = cleanPath(m[1]);
+        if(p) return p;
+      }
+
+      const direct = cleanPath(line);
+      if(direct) return direct;
+    }
+
+    return `_unassigned/block_${String(index).padStart(3,'0')}.${languageExt(lang)}`;
+  }
+
+  function parseCodeBlocks(text, sourceName){
+    const out = [];
+    const re = /```([A-Za-z0-9_+#.-]*)[^\n]*\n([\s\S]*?)```/g;
+    let match, i = 0;
+
+    while((match = re.exec(text)) !== null){
+      i++;
+      const lang = match[1] || '';
+      const before = text.slice(0, match.index);
+      const path = findPathNear(before, lang, i);
+      out.push({
+        path,
+        content: match[2].replace(/\s+$/,'') + '\n',
+        source: sourceName,
+        assigned: !path.startsWith('_unassigned/')
+      });
+    }
+    return out;
+  }
+
+  function parseLooseFileSections(text, sourceName){
+    const out = [];
+    const header = /^(?:FILE|PATH|FILENAME|SAVE AS|CREATE FILE)\s*[:=-]\s*(.+)$/gim;
+    const hits = [];
+    let m;
+    while((m = header.exec(text)) !== null){
+      const path = cleanPath(m[1]);
+      if(path) hits.push({path, start: header.lastIndex});
+    }
+    for(let i=0;i<hits.length;i++){
+      const end = i+1 < hits.length ? text.lastIndexOf('\n', hits[i+1].start - 1) : text.length;
+      let body = text.slice(hits[i].start, end).trim();
+      body = body.replace(/^```[A-Za-z0-9_+#.-]*\s*\n?/, '').replace(/\n?```\s*$/, '');
+      if(body && !out.some(x=>x.path===hits[i].path)){
+        out.push({path:hits[i].path, content:body+'\n', source:sourceName, assigned:true});
+      }
+    }
+    return out;
+  }
+
+  async function loadPdfJs(){
+    if(window.pdfjsLib) return window.pdfjsLib;
+    setStatus('Loading PDF reader…');
+    const script = document.createElement('script');
+    script.src = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.10.38/pdf.min.mjs';
+    script.type = 'module';
+    document.head.appendChild(script);
+
+    const mod = await import('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.10.38/pdf.min.mjs');
+    mod.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.10.38/pdf.worker.min.mjs';
+    return mod;
+  }
+
+  async function readPdf(file){
+    const pdfjs = await loadPdfJs();
+    const buf = await file.arrayBuffer();
+    const pdf = await pdfjs.getDocument({data:buf}).promise;
+    let text = '';
+    for(let p=1;p<=pdf.numPages;p++){
+      setStatus(`Reading ${file.name} — PDF page ${p}/${pdf.numPages}…`);
+      const page = await pdf.getPage(p);
+      const tc = await page.getTextContent();
+      text += '\n' + tc.items.map(x=>x.str).join(' ') + '\n';
+    }
+    return text;
+  }
+
+  async function fileToText(file){
+    if(file.name.toLowerCase().endsWith('.pdf')) return await readPdf(file);
+    return await file.text();
+  }
+
+  function mergeDetected(list){
+    const map = new Map();
+    for(const f of list){
+      let p = f.path;
+      if(map.has(p)){
+        const dot = p.lastIndexOf('.');
+        const base = dot > 0 ? p.slice(0,dot) : p;
+        const ext = dot > 0 ? p.slice(dot) : '';
+        let n = 2;
+        while(map.has(`${base}__${n}${ext}`)) n++;
+        p = `${base}__${n}${ext}`;
+      }
+      map.set(p, {...f,path:p});
+    }
+    return Array.from(map.values());
+  }
+
+  function renderDetected(){
+    if(!extractedFiles.length){
+      detected.innerHTML='<span class="tiny">No code files detected.</span>';
+      zipBtn.disabled=true;
+      return;
+    }
+
+    detected.innerHTML = extractedFiles.map(f => `
+      <div class="file">
+        <div>
+          <div class="path">${escapeHtml(f.path)}</div>
+          <div class="meta">${escapeHtml(f.source)} • ${formatBytes(new Blob([f.content]).size)}</div>
+        </div>
+        <span class="badge ${f.assigned?'good':'warn'}">${f.assigned?'named':'review'}</span>
+      </div>`).join('');
+
+    zipBtn.disabled=false;
+  }
+
+
+  function detectProjectType(files){
+    const paths = files.map(f => f.path.toLowerCase());
+    const androidSignals = [
+      /(^|\/)androidmanifest\.xml$/,
+      /(^|\/)build\.gradle(\.kts)?$/,
+      /(^|\/)settings\.gradle(\.kts)?$/,
+      /(^|\/)gradlew$/
+    ];
+    const iosSignals = [
+      /(^|\/)contentview\.swift$/,
+      /\.xcodeproj\//,
+      /\.xcworkspace\//,
+      /(^|\/)info\.plist$/,
+      /\.swift$/
+    ];
+    const hasAndroid = paths.some(p => androidSignals.some(r => r.test(p)));
+    const hasIOS = paths.some(p => iosSignals.some(r => r.test(p)));
+    return { hasAndroid, hasIOS };
+  }
+
+  function runPreflight(files){
+    const expected = parseInt(expectedCount.value, 10);
+    const validExpected = Number.isFinite(expected) && expected > 0;
+
+    const errors = [];
+    const warnings = [];
+    const good = [];
+
+    if(!files.length) errors.push('No project files detected.');
+
+    const pathMap = new Map();
+    for(const f of files){
+      const key = f.path.toLowerCase();
+      pathMap.set(key, (pathMap.get(key) || 0) + 1);
+      if(!f.content || !f.content.trim()) errors.push(`Empty file: ${f.path}`);
+      if(f.path.startsWith('_unassigned/')) errors.push(`Unassigned code block: ${f.path}`);
+    }
+
+    const duplicates = [...pathMap.entries()].filter(([,count]) => count > 1);
+    if(duplicates.length){
+      for(const [path] of duplicates) errors.push(`Duplicate path: ${path}`);
+    }
+
+    if(validExpected){
+      if(files.length !== expected){
+        errors.push(`Expected ${expected} files but detected ${files.length}.`);
+      } else {
+        good.push(`Expected count matched: ${expected}/${expected}.`);
+      }
+    } else {
+      warnings.push('Expected file count not set.');
+    }
+
+    const type = detectProjectType(files);
+    if(type.hasAndroid){
+      const p = files.map(f => f.path.toLowerCase());
+      if(!p.some(x => x.endsWith('androidmanifest.xml'))) errors.push('Android detected but AndroidManifest.xml is missing.');
+      if(!p.some(x => /(^|\/)build\.gradle(\.kts)?$/.test(x))) warnings.push('Android detected but no build.gradle/build.gradle.kts was found.');
+      if(!p.some(x => /(^|\/)settings\.gradle(\.kts)?$/.test(x))) warnings.push('Android detected but no settings.gradle/settings.gradle.kts was found.');
+      good.push('Android project signals detected.');
+    }
+
+    if(type.hasIOS){
+      const p = files.map(f => f.path.toLowerCase());
+      if(!p.some(x => x.endsWith('.swift'))) errors.push('iOS detected but no Swift source file was found.');
+      if(!p.some(x => x.endsWith('contentview.swift'))) warnings.push('iOS detected but ContentView.swift was not found.');
+      good.push('iOS project signals detected.');
+    }
+
+    if(!type.hasAndroid && !type.hasIOS && files.length){
+      warnings.push('No clear Android or iOS project signature detected.');
+    }
+
+    if(!errors.length){
+      good.push(`All ${files.length} detected path(s) are assigned and non-empty.`);
+    }
+
+    return {
+      ready: errors.length === 0,
+      errors, warnings, good,
+      detected: files.length,
+      expected: validExpected ? expected : null,
+      projectType: type
+    };
+  }
+
+  function renderPreflight(result){
+    lastPreflight = result;
+    const lines = [];
+
+    if(result.ready){
+      lines.push('🟢 READY TO COMPILE');
+    } else {
+      lines.push('🔴 FIX BEFORE COMPILE');
+    }
+
+    lines.push('');
+    for(const x of result.good) lines.push(`✅ ${x}`);
+    for(const x of result.warnings) lines.push(`⚠️ ${x}`);
+    for(const x of result.errors) lines.push(`❌ ${x}`);
+
+    preflight.textContent = lines.join('\n');
+    preflight.className = 'status ' + (result.ready ? 'good' : 'bad');
+
+    // ZIP is allowed only after a clean preflight.
+    zipBtn.disabled = !result.ready;
+  }
+
+  analyzeBtn.addEventListener('click', async () => {
+    try{
+      analyzeBtn.disabled=true;
+      zipBtn.disabled=true;
+      extractedFiles=[];
+
+      if(!selectedFiles.length && !pasteBox.value.trim()){
+        setStatus('Choose at least one source file or paste package text.', 'warn');
+        return;
+      }
+
+      const all = [];
+      for(let i=0;i<selectedFiles.length;i++){
+        const file=selectedFiles[i];
+        setStatus(`Reading source ${i+1}/${selectedFiles.length}: ${file.name}`);
+        const text=await fileToText(file);
+
+        let parsed=parseCodeBlocks(text,file.name);
+        if(!parsed.length) parsed=parseLooseFileSections(text,file.name);
+        all.push(...parsed);
+      }
+
+      if(pasteBox.value.trim()){
+        let parsed=parseCodeBlocks(pasteBox.value,'Pasted text');
+        if(!parsed.length) parsed=parseLooseFileSections(pasteBox.value,'Pasted text');
+        all.push(...parsed);
+      }
+
+      extractedFiles=mergeDetected(all);
+      renderDetected();
+      renderPreflight(runPreflight(extractedFiles));
+
+      const unnamed=extractedFiles.filter(x=>!x.assigned).length;
+      if(!extractedFiles.length){
+        zipBtn.disabled = true;
+        setStatus('No titled code blocks were found.\n\nTip: put FILE: path/to/File.ext immediately above each fenced code block.', 'warn');
+      } else if(unnamed){
+        setStatus(`Detected ${extractedFiles.length} files.\n${unnamed} block(s) had no usable filename and were placed in _unassigned/.`, 'warn');
+      } else {
+        setStatus(`Detected ${extractedFiles.length} files with usable paths.\nReady to build the ZIP.`, 'good');
+      }
+    }catch(err){
+      console.error(err);
+      setStatus(`Analyze failed: ${err.message}`, 'bad');
+    }finally{
+      analyzeBtn.disabled=false;
+    }
+  });
+
+  async function ensureJSZip(){
+    if(window.JSZip) return window.JSZip;
+    setStatus('Loading ZIP engine…');
+    await new Promise((resolve,reject)=>{
+      const s=document.createElement('script');
+      s.src='https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js';
+      s.onload=resolve;s.onerror=()=>reject(new Error('Could not load ZIP engine. Check internet connection.'));
+      document.head.appendChild(s);
+    });
+    return window.JSZip;
+  }
+
+  zipBtn.addEventListener('click', async () => {
+    try{
+      const pf = runPreflight(extractedFiles);
+      renderPreflight(pf);
+      if(!pf.ready){
+        setStatus('ZIP blocked: preflight found issues that must be fixed first.', 'bad');
+        return;
+      }
+
+      zipBtn.disabled=true;
+      const JSZip=await ensureJSZip();
+      const zip=new JSZip();
+
+      for(const f of extractedFiles) zip.file(f.path,f.content);
+
+      const manifest=[
+        'Mobile Code Packager Manifest',
+        `Generated: ${new Date().toISOString()}`,
+        `Files: ${extractedFiles.length}`,
+        `Expected: ${pf.expected ?? 'not set'}`,
+        `Preflight: READY TO COMPILE`,
+        `Android detected: ${pf.projectType.hasAndroid ? 'yes' : 'no'}`,
+        `iOS detected: ${pf.projectType.hasIOS ? 'yes' : 'no'}`,
+        '',
+        ...extractedFiles.map(f=>`${f.path} <- ${f.source}`)
+      ].join('\n');
+      zip.file('_PACKAGER_MANIFEST.txt',manifest+'\n');
+
+      setStatus(`Building ZIP with ${extractedFiles.length} project files…`);
+      const blob=await zip.generateAsync({type:'blob',compression:'DEFLATE',compressionOptions:{level:6}});
+      const a=document.createElement('a');
+      a.href=URL.createObjectURL(blob);
+      a.download='mobile-project-package.zip';
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},1500);
+      setStatus(`ZIP created successfully.\n${extractedFiles.length} project files packaged.`, 'good');
+    }catch(err){
+      console.error(err);
+      setStatus(`ZIP failed: ${err.message}`, 'bad');
+    }finally{
+      zipBtn.disabled=false;
+    }
+  });
+
+  clearBtn.addEventListener('click', () => {
+    picker.value='';
+    selectedFiles=[];
+    extractedFiles=[];
+    pasteBox.value='';
+    expectedCount.value='';
+    preflight.textContent='Waiting for analysis.';
+    preflight.className='status';
+    lastPreflight=null;
+    renderPicked();
+    renderDetected();
+    setStatus('Ready.');
+  });
+})();
+</script>
+</body>
+</html>
