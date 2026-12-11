@@ -18,3 +18,5 @@ Do not erase the internal drive unless you intend to remove its data.
 
 This utility runs on macOS only. Copying the ZIP directly to a USB does not
 make the USB bootable.
+
+Packaging note: ZIP build is automated by the repository's GitHub Actions workflow.
