@@ -1,0 +1,32 @@
+name: Build Catalina USB Maker ZIP
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - Catalina_USB_Maker/**
+      - .github/workflows/catalina-usb-maker.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare ZIP
+        run: |
+          mkdir -p dist
+          cp Catalina_USB_Maker/Catalina_USB_Maker.command dist/
+          cp Catalina_USB_Maker/README.txt dist/
+          cd dist
+          zip -9 Catalina_USB_Maker.zip Catalina_USB_Maker.command README.txt
+      - name: Upload downloadable ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: Catalina_USB_Maker
+          path: dist/Catalina_USB_Maker.zip
+          if-no-files-found: error
+          retention-days: 30
